@@ -1,9 +1,8 @@
 // GolfRoyale 3D - cliente Three.js: escena, física, entrada y red
 import * as THREE from 'three';
 
-const { SETS, TILE, COLS, ROWS } = window.GOLF_COURSES;
-const W = COLS * TILE;   // 960 (px lógicos, como en 2D)
-const H = ROWS * TILE;   // 600
+const { SETS, TILE } = window.GOLF_COURSES;
+// el tamaño de la rejilla es variable por hoyo (course.cols x course.rows)
 
 // La física funciona en "píxeles" (idéntica al juego 2D, ya probada);
 // el mundo 3D usa 1 tile = 1 unidad: worldX = px/TILE, worldZ = py/TILE.
@@ -54,41 +53,118 @@ const holesNow = () => SETS[settings.course].holes;
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
 sceneDiv.appendChild(renderer.domElement);
 
+// ---------- TEXTURAS PROCEDURALES ----------
+function makeTex(size, draw) {
+  const cv = document.createElement('canvas');
+  cv.width = size; cv.height = size;
+  draw(cv.getContext('2d'), size);
+  const tx = new THREE.CanvasTexture(cv);
+  tx.colorSpace = THREE.SRGBColorSpace;
+  return tx;
+}
+function speckle(c, s, base, specks) {
+  c.fillStyle = base; c.fillRect(0, 0, s, s);
+  for (const [color, n, r] of specks) {
+    c.fillStyle = color;
+    for (let i = 0; i < n; i++) {
+      c.beginPath();
+      c.arc(Math.random() * s, Math.random() * s, r * (0.5 + Math.random()), 0, 7);
+      c.fill();
+    }
+  }
+}
+const TEX = {
+  grassA: makeTex(64, (c, s) => speckle(c, s, '#48a458', [['rgba(28,90,40,.5)', 70, 1.6], ['rgba(150,220,130,.35)', 45, 1.2]])),
+  grassB: makeTex(64, (c, s) => speckle(c, s, '#3e9a4e', [['rgba(24,80,36,.5)', 70, 1.6], ['rgba(140,210,120,.3)', 45, 1.2]])),
+  plat: makeTex(64, (c, s) => speckle(c, s, '#58b868', [['rgba(30,100,45,.5)', 60, 1.6], ['rgba(170,235,150,.35)', 40, 1.2]])),
+  sand: makeTex(64, (c, s) => speckle(c, s, '#e3c47e', [['rgba(160,118,58,.45)', 90, 1.3], ['rgba(255,240,200,.5)', 50, 1]])),
+  earth: makeTex(64, (c, s) => speckle(c, s, '#1d4a28', [['rgba(10,30,16,.6)', 80, 2], ['rgba(40,90,52,.4)', 50, 1.5]])),
+  wood: makeTex(64, (c, s) => {
+    c.fillStyle = '#82603e'; c.fillRect(0, 0, s, s);
+    for (let i = 0; i < 7; i++) {
+      c.strokeStyle = `rgba(60,40,20,${0.25 + Math.random() * 0.3})`;
+      c.lineWidth = 1 + Math.random() * 2;
+      c.beginPath();
+      const y = (i + 0.5) * s / 7;
+      c.moveTo(0, y);
+      c.bezierCurveTo(s * 0.3, y + 4, s * 0.6, y - 4, s, y + 2);
+      c.stroke();
+    }
+    c.fillStyle = 'rgba(50,32,16,.5)';
+    c.beginPath(); c.ellipse(s * 0.3, s * 0.45, 4, 7, 0.3, 0, 7); c.fill();
+  }),
+  ice: makeTex(64, (c, s) => {
+    c.fillStyle = '#c4e8f6'; c.fillRect(0, 0, s, s);
+    c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = 1.5;
+    for (let i = 0; i < 5; i++) {
+      c.beginPath();
+      const x = Math.random() * s, y = Math.random() * s;
+      c.moveTo(x, y); c.lineTo(x + 14 - Math.random() * 28, y + 14 - Math.random() * 28);
+      c.stroke();
+    }
+    c.fillStyle = 'rgba(255,255,255,.18)';
+    c.fillRect(0, 0, s, s / 3);
+  }),
+  water: makeTex(64, (c, s) => {
+    c.fillStyle = '#1f86c8'; c.fillRect(0, 0, s, s);
+    c.strokeStyle = 'rgba(180,230,255,.4)'; c.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      c.beginPath();
+      const y = (i + 0.5) * s / 4;
+      c.moveTo(0, y);
+      c.quadraticCurveTo(s / 4, y - 5, s / 2, y);
+      c.quadraticCurveTo(3 * s / 4, y + 5, s, y);
+      c.stroke();
+    }
+  }),
+};
+TEX.water.wrapS = TEX.water.wrapT = THREE.RepeatWrapping;
+
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x7ec3ea);
-scene.fog = new THREE.Fog(0x7ec3ea, 26, 60);
+scene.background = makeTex(256, (c, s) => {
+  const g = c.createLinearGradient(0, 0, 0, s);
+  g.addColorStop(0, '#5fb2e6');
+  g.addColorStop(0.55, '#9fd4f2');
+  g.addColorStop(1, '#d8f0fb');
+  c.fillStyle = g; c.fillRect(0, 0, s, s);
+});
+scene.fog = new THREE.Fog(0x9fd4f2, 30, 75);
 
 const camera = new THREE.PerspectiveCamera(55, 16 / 10, 0.1, 200);
 let camYaw = 0, camPitch = 0.85, camDist = 10;
 const camTarget = new THREE.Vector3();
 
-const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x2c5e36, 0.95);
+const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x2c5e36, 0.85);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff2d0, 1.5);
-sun.position.set(10, 16, 7);
+const sun = new THREE.DirectionalLight(0xfff2d0, 1.7);
+sun.position.set(12, 18, 8);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.left = -15; sun.shadow.camera.right = 15;
-sun.shadow.camera.top = 15; sun.shadow.camera.bottom = -15;
-sun.shadow.camera.far = 50;
+sun.shadow.camera.far = 60;
 scene.add(sun);
 
 // suelo lejano bajo el campo
+const earthTex = TEX.earth.clone();
+earthTex.wrapS = earthTex.wrapT = THREE.RepeatWrapping;
+earthTex.repeat.set(40, 40);
 const earth = new THREE.Mesh(
-  new THREE.CircleGeometry(70, 48),
-  new THREE.MeshLambertMaterial({ color: 0x1d4a28 })
+  new THREE.CircleGeometry(80, 48),
+  new THREE.MeshLambertMaterial({ map: earthTex })
 );
 earth.rotation.x = -Math.PI / 2;
 earth.position.y = -0.35;
 earth.receiveShadow = true;
 scene.add(earth);
 
-// grupo del mundo, centrado en el origen
+// grupo del mundo, centrado en el origen (se recoloca por hoyo)
 const world = new THREE.Group();
-world.position.set(-COLS / 2, 0, -ROWS / 2);
 scene.add(world);
+const ox = () => course.cols / 2;
+const oz = () => course.rows / 2;
 
 let courseGroup = null;        // muros, suelo, agua... del hoyo actual
 const dynamicGroup = new THREE.Group(); // bolas, nombres, partículas
@@ -96,22 +172,22 @@ world.add(dynamicGroup);
 
 // ---------- MATERIALES / GEOMETRÍAS COMPARTIDOS ----------
 const M = {
-  grassA: new THREE.MeshLambertMaterial({ color: 0x3f9d4f }),
-  grassB: new THREE.MeshLambertMaterial({ color: 0x379146 }),
+  grassA: new THREE.MeshLambertMaterial({ map: TEX.grassA }),
+  grassB: new THREE.MeshLambertMaterial({ map: TEX.grassB }),
   wallTop: new THREE.MeshLambertMaterial({ color: 0x9b7449 }),
-  wall: new THREE.MeshLambertMaterial({ color: 0x7a5a3a }),
-  sand: new THREE.MeshLambertMaterial({ color: 0xe0c178 }),
-  iceA: new THREE.MeshPhongMaterial({ color: 0xbfe6f5, shininess: 90, specular: 0x99ccff }),
-  iceB: new THREE.MeshPhongMaterial({ color: 0xaedcef, shininess: 90, specular: 0x99ccff }),
-  water: new THREE.MeshPhongMaterial({ color: 0x2196d8, transparent: true, opacity: 0.8, shininess: 120 }),
+  wall: new THREE.MeshLambertMaterial({ map: TEX.wood }),
+  sand: new THREE.MeshLambertMaterial({ map: TEX.sand }),
+  iceA: new THREE.MeshPhongMaterial({ map: TEX.ice, shininess: 90, specular: 0x99ccff }),
+  iceB: new THREE.MeshPhongMaterial({ map: TEX.ice, color: 0xddeef8, shininess: 90, specular: 0x99ccff }),
+  water: new THREE.MeshPhongMaterial({ map: TEX.water, transparent: true, opacity: 0.85, shininess: 120 }),
   basin: new THREE.MeshLambertMaterial({ color: 0x0d3450 }),
   cup: new THREE.MeshBasicMaterial({ color: 0x06140a }),
   pole: new THREE.MeshLambertMaterial({ color: 0xe8e8e8 }),
   flag: new THREE.MeshLambertMaterial({ color: 0xff5252, side: THREE.DoubleSide }),
   bumper: new THREE.MeshPhongMaterial({ color: 0xf5a000, emissive: 0x000000, shininess: 60 }),
   arrow: new THREE.MeshLambertMaterial({ color: 0xeaffea, transparent: true, opacity: 0.8 }),
-  plat: new THREE.MeshLambertMaterial({ color: 0x46a857 }),
-  ramp: new THREE.MeshLambertMaterial({ color: 0x4cb35e, side: THREE.DoubleSide }),
+  plat: new THREE.MeshLambertMaterial({ map: TEX.plat }),
+  ramp: new THREE.MeshLambertMaterial({ map: TEX.plat, side: THREE.DoubleSide }),
   pit: new THREE.MeshBasicMaterial({ color: 0x05090b }),
   pad: new THREE.MeshPhongMaterial({ color: 0xff8f2a, emissive: 0x431f00, shininess: 80 }),
 };
@@ -200,7 +276,7 @@ function textSprite(text, opts = {}) {
 }
 
 // mi bola
-let myBallMesh = null;
+let myBallMesh = null, myEmoteSprite = null, myEmoteT = 0;
 function ensureMyBall() {
   if (myBallMesh) return;
   myBallMesh = new THREE.Mesh(G.ball, ballMaterial(myColor));
@@ -233,7 +309,7 @@ for (let i = 0; i < 70; i++) {
   dynamicGroup.add(m);
   particlePool.push({ mesh: m, life: 0, vx: 0, vy: 0, vz: 0 });
 }
-function spawnParticles(px, py, color, n, speed) {
+function spawnParticles(px, py, color, n, speed, pz = 0) {
   const mat = particleMat(color);
   let spawned = 0;
   for (const p of particlePool) {
@@ -245,7 +321,7 @@ function spawnParticles(px, py, color, n, speed) {
     const s = U(speed) * (0.4 + Math.random() * 0.6);
     p.vx = Math.cos(a) * s; p.vz = Math.sin(a) * s; p.vy = 1.4 + Math.random() * 2.2;
     p.mesh.material = mat;
-    p.mesh.position.set(U(px), 0.25, U(py));
+    p.mesh.position.set(U(px), U(pz) + 0.25, U(py));
     p.mesh.visible = true;
   }
 }
@@ -266,7 +342,9 @@ let waterMeshes = [], flagMesh = null, bumperMeshes = [], padMeshes = [];
 
 function parseCourse(idx) {
   const c = holesNow()[idx];
-  const grid = c.grid.map((r) => r.padEnd(COLS, ' '));
+  const rows = c.grid.length;
+  const cols = Math.max(...c.grid.map((r) => r.length), 1);
+  const grid = c.grid.map((r) => r.padEnd(cols, ' '));
   const bumpers = [], waterTiles = [], slopes = [];
   let start = null, cup = null;
 
@@ -274,25 +352,25 @@ function parseCourse(idx) {
   // de las plataformas vecinas (para salidas/hoyos elevados)
   const baseH = (t) => t === '1' ? PLAT_H : t === '2' ? PLAT_H * 2 : 0;
   const heights = [];
-  for (let y = 0; y < ROWS; y++) {
+  for (let y = 0; y < rows; y++) {
     heights.push([]);
-    for (let x = 0; x < COLS; x++) heights[y].push(baseH(grid[y][x]));
+    for (let x = 0; x < cols; x++) heights[y].push(baseH(grid[y][x]));
   }
-  for (let y = 0; y < ROWS; y++) {
-    for (let x = 0; x < COLS; x++) {
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
       const t = grid[y][x];
       if (t !== 'S' && t !== 'H') continue;
       let h = 0;
       if (y > 0) h = Math.max(h, baseH(grid[y - 1][x]));
-      if (y < ROWS - 1) h = Math.max(h, baseH(grid[y + 1][x]));
+      if (y < rows - 1) h = Math.max(h, baseH(grid[y + 1][x]));
       if (x > 0) h = Math.max(h, baseH(grid[y][x - 1]));
-      if (x < COLS - 1) h = Math.max(h, baseH(grid[y][x + 1]));
+      if (x < cols - 1) h = Math.max(h, baseH(grid[y][x + 1]));
       heights[y][x] = h;
     }
   }
 
-  for (let y = 0; y < ROWS; y++) {
-    for (let x = 0; x < COLS; x++) {
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
       const t = grid[y][x];
       const cx = x * TILE + TILE / 2, cy = y * TILE + TILE / 2;
       if (t === 'S') start = { x: cx, y: cy };
@@ -302,16 +380,21 @@ function parseCourse(idx) {
       if ('><^v'.includes(t)) slopes.push({ x, y, t });
     }
   }
-  return { ...c, grid, heights, start, cup, bumpers, waterTiles, slopes };
+  return { ...c, grid, heights, cols, rows, start, cup, bumpers, waterTiles, slopes };
 }
 
 function buildCourse(cr) {
   if (courseGroup) world.remove(courseGroup);
   courseGroup = new THREE.Group();
   waterMeshes = []; bumperMeshes = []; padMeshes = [];
+  world.position.set(-cr.cols / 2, 0, -cr.rows / 2);
+  const ext = Math.max(cr.cols, cr.rows) / 2 + 4;
+  sun.shadow.camera.left = -ext; sun.shadow.camera.right = ext;
+  sun.shadow.camera.top = ext; sun.shadow.camera.bottom = -ext;
+  sun.shadow.camera.updateProjectionMatrix();
 
-  for (let y = 0; y < ROWS; y++) {
-    for (let x = 0; x < COLS; x++) {
+  for (let y = 0; y < cr.rows; y++) {
+    for (let x = 0; x < cr.cols; x++) {
       const t = cr.grid[y][x];
       if (t === ' ') continue;
       const px = x + 0.5, pz = y + 0.5;
@@ -336,12 +419,20 @@ function buildCourse(cr) {
         courseGroup.add(pm);
         continue;
       }
-      if ('RLTD'.includes(t)) {
-        const geo = t === 'R' ? wedgeE : t === 'L' ? wedgeW : t === 'T' ? wedgeN : wedgeS;
+      if ('RLTD'.includes(t) || 'rltd'.includes(t)) {
+        const k = t.toUpperCase();
+        const geo = k === 'R' ? wedgeE : k === 'L' ? wedgeW : k === 'T' ? wedgeN : wedgeS;
         const rm = new THREE.Mesh(geo, M.ramp);
-        rm.position.set(px, 0, pz);
+        const elevated = t !== k; // minúscula: rampa del nivel 1 al 2
+        rm.position.set(px, elevated ? U(PLAT_H) : 0, pz);
         rm.castShadow = true; rm.receiveShadow = true;
         courseGroup.add(rm);
+        if (elevated) {
+          const base = new THREE.Mesh(G.plat1, M.plat);
+          base.position.set(px, (U(PLAT_H) + 0.12) / 2 - 0.12, pz);
+          base.receiveShadow = true;
+          courseGroup.add(base);
+        }
         continue;
       }
       if (t === 'O') {
@@ -428,12 +519,66 @@ function buildCourse(cr) {
   }
 
   world.add(courseGroup);
+  buildMinimap(cr);
 }
 
 function tileAt(px, py) {
   const x = Math.floor(px / TILE), y = Math.floor(py / TILE);
-  if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return '#';
+  if (x < 0 || x >= course.cols || y < 0 || y >= course.rows) return '#';
   return course.grid[y][x];
+}
+
+// ---------- MINIMAPA ----------
+const minimap = $('minimap');
+const mmCtx = minimap.getContext('2d');
+let mmBase = null;
+const MM_S = 5; // px por tile
+const MM_COLORS = {
+  '#': '#6b4f33', 's': '#e0c178', 'w': '#2b86c8', 'i': '#bfe6f5',
+  'O': '#04070a', 'J': '#ff8f2a', 'B': '#f5a000',
+  '1': '#5cc06d', '2': '#8be09a',
+  'R': '#54b465', 'L': '#54b465', 'T': '#54b465', 'D': '#54b465',
+  'r': '#73cf84', 'l': '#73cf84', 't': '#73cf84', 'd': '#73cf84',
+};
+function buildMinimap(cr) {
+  minimap.width = cr.cols * MM_S;
+  minimap.height = cr.rows * MM_S;
+  mmBase = document.createElement('canvas');
+  mmBase.width = minimap.width; mmBase.height = minimap.height;
+  const c = mmBase.getContext('2d');
+  for (let y = 0; y < cr.rows; y++) {
+    for (let x = 0; x < cr.cols; x++) {
+      const t = cr.grid[y][x];
+      if (t === ' ') continue;
+      c.fillStyle = MM_COLORS[t] || '#3f9d4f';
+      c.fillRect(x * MM_S, y * MM_S, MM_S, MM_S);
+    }
+  }
+  // hoyo (banderita)
+  c.fillStyle = '#ff5252';
+  c.beginPath();
+  c.arc(U(cr.cup.x) * MM_S, U(cr.cup.y) * MM_S, MM_S * 0.7, 0, 7);
+  c.fill();
+}
+function drawMinimap() {
+  if (!mmBase || !course) return;
+  mmCtx.clearRect(0, 0, minimap.width, minimap.height);
+  mmCtx.drawImage(mmBase, 0, 0);
+  for (const p of players.values()) {
+    if (p.sunk) continue;
+    mmCtx.fillStyle = p.color;
+    mmCtx.beginPath();
+    mmCtx.arc(U(p.x) * MM_S, U(p.y) * MM_S, MM_S * 0.55, 0, 7);
+    mmCtx.fill();
+  }
+  if (!mySunk) {
+    mmCtx.fillStyle = myColor;
+    mmCtx.strokeStyle = '#ffffff';
+    mmCtx.lineWidth = 1.5;
+    mmCtx.beginPath();
+    mmCtx.arc(U(ball.x) * MM_S, U(ball.y) * MM_S, MM_S * 0.65, 0, 7);
+    mmCtx.fill(); mmCtx.stroke();
+  }
 }
 
 // ---------- SONIDO ----------
@@ -458,6 +603,7 @@ const sfx = {
   knock: () => tone(440, 0.07, 'triangle', 0.14),
   bumper: () => { tone(330, 0.09, 'square', 0.12); tone(495, 0.09, 'square', 0.08, 0.04); },
   sink: () => { tone(523, 0.14, 'sine', 0.16); tone(659, 0.14, 'sine', 0.16, 0.1); tone(784, 0.22, 'sine', 0.16, 0.2); },
+  boing: () => { tone(170, 0.1, 'sine', 0.2); tone(340, 0.14, 'sine', 0.16, 0.05); tone(560, 0.2, 'sine', 0.1, 0.11); },
   splash: () => { tone(300, 0.25, 'sawtooth', 0.06); tone(150, 0.3, 'sine', 0.12, 0.03); },
   tick: () => tone(990, 0.05, 'square', 0.06),
   emote: () => tone(880, 0.08, 'sine', 0.08),
@@ -473,7 +619,7 @@ function frictionPerSec(t) {
 // altura del suelo bajo un punto (en px)
 function groundHAt(px, py) {
   const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
-  if (tx < 0 || tx >= COLS || ty < 0 || ty >= ROWS) return 1e9;
+  if (tx < 0 || tx >= course.cols || ty < 0 || ty >= course.rows) return 1e9;
   const t = course.grid[ty][tx];
   const fx = ((px / TILE) % 1 + 1) % 1;
   const fy = ((py / TILE) % 1 + 1) % 1;
@@ -482,6 +628,10 @@ function groundHAt(px, py) {
     case 'L': return (1 - fx) * PLAT_H;
     case 'T': return (1 - fy) * PLAT_H;
     case 'D': return fy * PLAT_H;
+    case 'r': return PLAT_H + fx * PLAT_H;        // rampas nivel 1 -> 2
+    case 'l': return PLAT_H + (1 - fx) * PLAT_H;
+    case 't': return PLAT_H + (1 - fy) * PLAT_H;
+    case 'd': return PLAT_H + fy * PLAT_H;
     case 'w': return -3;
     case 'O': return -999;       // pozo: sin suelo
     case '#': return WALL_H;     // se puede aterrizar encima de un muro
@@ -495,6 +645,7 @@ function tileTopH(t, tx, ty) {
   if (t === '#') return WALL_H;
   if (t === ' ') return 1e9;     // el vacío siempre bloquea
   if ('RLTD'.includes(t) || t === 'O' || t === 'w') return 0;
+  if ('rltd'.includes(t)) return PLAT_H; // su base de nivel 1 bloquea desde abajo
   return course.heights[ty][tx]; // plataformas y S/H elevados bloquean de lado
 }
 
@@ -522,10 +673,10 @@ function step(dt) {
       else if (t === '<') ball.vx -= SLOPE_A * sdt;
       else if (t === '^') ball.vy -= SLOPE_A * sdt;
       else if (t === 'v') ball.vy += SLOPE_A * sdt;
-      else if (t === 'R') ball.vx -= RAMP_A * sdt;
-      else if (t === 'L') ball.vx += RAMP_A * sdt;
-      else if (t === 'T') ball.vy += RAMP_A * sdt;
-      else if (t === 'D') ball.vy -= RAMP_A * sdt;
+      else if (t === 'R' || t === 'r') ball.vx -= RAMP_A * sdt;
+      else if (t === 'L' || t === 'l') ball.vx += RAMP_A * sdt;
+      else if (t === 'T' || t === 't') ball.vy += RAMP_A * sdt;
+      else if (t === 'D' || t === 'd') ball.vy -= RAMP_A * sdt;
 
       const f = Math.pow(frictionPerSec(t), sdt);
       ball.vx *= f; ball.vy *= f;
@@ -534,7 +685,7 @@ function step(dt) {
       if (t === 'J' && ball.jumpCd <= 0 && Math.hypot(ball.vx, ball.vy) > 40) {
         ball.vz = JUMP_VZ;
         ball.jumpCd = 0.6;
-        sfx.bumper();
+        sfx.boing();
         spawnParticles(ball.x, ball.y, '#ffab40', 12, 170);
       }
     } else {
@@ -596,7 +747,7 @@ function collideWalls() {
   let bounced = false;
   for (let ty = ty0; ty <= ty1; ty++) {
     for (let tx = tx0; tx <= tx1; tx++) {
-      const oob = (tx < 0 || tx >= COLS || ty < 0 || ty >= ROWS);
+      const oob = (tx < 0 || tx >= course.cols || ty < 0 || ty >= course.rows);
       // bloquea solo si el obstáculo sobresale por encima de la bola
       const top = oob ? 1e9 : tileTopH(course.grid[ty][tx], tx, ty);
       if (top <= ball.z + 4) continue;
@@ -746,7 +897,7 @@ function loadHole(idx, remainingMs) {
   // cámara detrás de la bola mirando hacia el hoyo
   const dx = ball.x - course.cup.x, dy = ball.y - course.cup.y;
   camYaw = Math.atan2(U(dx), U(dy));
-  camTarget.set(U(ball.x) - COLS / 2, 0, U(ball.y) - ROWS / 2);
+  camTarget.set(U(ball.x) - ox(), U(ball.z), U(ball.y) - oz());
   updateHud(); renderScoreboard();
   showBanner(`Hoyo ${idx + 1} · ${course.name}`, `Par ${course.par}`);
   sendPos(true);
@@ -817,7 +968,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (ball.moving || mySunk || phase !== 'play') return;
   if (!pickGround(e, aimPoint)) return;
   // tirachinas: del punto arrastrado hacia la bola
-  const bw = new THREE.Vector3(U(ball.x) - COLS / 2, 0, U(ball.y) - ROWS / 2);
+  const bw = new THREE.Vector3(U(ball.x) - ox(), 0, U(ball.y) - oz());
   const dxw = bw.x - aimPoint.x, dzw = bw.z - aimPoint.z;
   const distPx = Math.hypot(dxw, dzw) * TILE;
   if (distPx < 12) return;
@@ -978,6 +1129,17 @@ function connect(name, room) {
   socket.on('chat', (m) => addChat(m.name, m.text, m.color));
   socket.on('emote', (d) => {
     sfx.emote();
+    if (d.id === myId) {
+      // mi propio emote, sobre mi bola
+      ensureMyBall();
+      if (myEmoteSprite) myBallMesh.remove(myEmoteSprite);
+      myEmoteSprite = textSprite(d.emote, { size: 44, noBg: true });
+      myEmoteSprite.position.y = 1.15;
+      myBallMesh.add(myEmoteSprite);
+      myEmoteT = 1.6;
+      addChat(myName, d.emote, myColor);
+      return;
+    }
     const p = players.get(d.id);
     if (!p) return;
     if (p.emoteSprite) p.mesh.remove(p.emoteSprite);
@@ -985,6 +1147,7 @@ function connect(name, room) {
     p.emoteSprite.position.y = 1.15;
     p.mesh.add(p.emoteSprite);
     p.emoteT = 1.6;
+    addChat(p.name, d.emote, p.color);
   });
 }
 
@@ -1059,7 +1222,12 @@ function enterGame() {
 function updateHud() {
   if (!course) return;
   holeInfo.textContent = `Hoyo ${holeIdx + 1}/${holesNow().length} · Par ${course.par} · ${course.name}`;
-  strokeInfo.textContent = `Golpes: ${myScores[holeIdx] || 0} | Total: ${myScores.reduce((a, b) => a + b, 0)}`;
+  const total = myScores.reduce((a, b) => a + b, 0);
+  const parPlayed = holesNow().slice(0, holeIdx).reduce((a, h) => a + h.par, 0);
+  const prev = myScores.slice(0, holeIdx).reduce((a, b) => a + b, 0);
+  const diff = prev - parPlayed;
+  const vsPar = holeIdx > 0 ? ` (${diff > 0 ? '+' : ''}${diff} vs par)` : '';
+  strokeInfo.textContent = `Golpes: ${myScores[holeIdx] || 0} | Total: ${total}${vsPar}`;
 }
 
 let lastTickSec = -1;
@@ -1185,11 +1353,14 @@ function frame(now) {
   if (ball.moving) sendPos(false);
   updateTimer();
   updateParticles(dt);
+  drawMinimap();
 
   // agua y bandera animadas
+  TEX.water.offset.x = time * 0.06;
+  TEX.water.offset.y = Math.sin(time * 0.7) * 0.05;
   for (const wm of waterMeshes) {
     wm.position.y = -0.07 + Math.sin(time * 2 + wm.userData.phase) * 0.012;
-    wm.material.opacity = 0.72 + Math.sin(time * 2.4 + wm.userData.phase) * 0.1;
+    wm.material.opacity = 0.75 + Math.sin(time * 2.4 + wm.userData.phase) * 0.1;
   }
   if (flagMesh) flagMesh.rotation.y = Math.sin(time * 3) * 0.35;
   for (const ent of bumperMeshes) {
@@ -1221,6 +1392,12 @@ function frame(now) {
         rollAxis.set(ball.vy, 0, -ball.vx).normalize();
         myBallMesh.rotateOnWorldAxis(rollAxis, -(U(sp) * dt) / U(BALL_R));
       }
+      // estela cuando va por el aire
+      if (Math.abs(ball.vz) > 60) spawnParticles(ball.x, ball.y, '#ffffff', 1, 25, ball.z);
+    }
+    if (myEmoteT > 0) {
+      myEmoteT -= dt;
+      if (myEmoteT <= 0 && myEmoteSprite) { myBallMesh.remove(myEmoteSprite); myEmoteSprite = null; }
     }
   }
 
@@ -1239,7 +1416,7 @@ function frame(now) {
 
   // flecha de apuntado
   if (aiming && !ball.moving && !mySunk && phase === 'play') {
-    const bx = U(ball.x) - COLS / 2, bz = U(ball.y) - ROWS / 2;
+    const bx = U(ball.x) - ox(), bz = U(ball.y) - oz();
     const dx = bx - aimPoint.x, dz = bz - aimPoint.z;
     const distPx = Math.hypot(dx, dz) * TILE;
     if (distPx > 12) {
@@ -1268,7 +1445,7 @@ function frame(now) {
   const fx = mySunk && course ? U(course.cup.x) : U(ball.x);
   const fz = mySunk && course ? U(course.cup.y) : U(ball.y);
   const fy = mySunk && course ? U(course.cupGh) : U(ball.z);
-  camTarget.lerp(new THREE.Vector3(fx - COLS / 2, fy, fz - ROWS / 2), Math.min(1, dt * 5));
+  camTarget.lerp(new THREE.Vector3(fx - ox(), fy, fz - oz()), Math.min(1, dt * 5));
   camera.position.set(
     camTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
     camTarget.y + Math.sin(camPitch) * camDist,

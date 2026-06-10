@@ -141,6 +141,16 @@ html, body {
 }
 #scene canvas { display: block; }
 
+#minimap {
+  position: absolute; top: 12px; left: 12px;
+  max-width: 190px; height: auto;
+  background: rgba(5, 15, 8, .55);
+  border: 1px solid rgba(76, 217, 100, .4);
+  border-radius: 8px; padding: 4px;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+
 #holeBanner {
   position: absolute; top: 38%; left: 50%; transform: translate(-50%,-50%);
   background: rgba(8, 25, 14, .88); border: 1px solid var(--accent);
