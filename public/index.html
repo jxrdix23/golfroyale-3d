@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>⛳ GolfRoyale 3D — Minigolf multijugador online</title>
+  <meta name="description" content="Minigolf multijugador online en 3D: 3 mapas, 30 hoyos, salas con amigos y marcador en tiempo real." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='80' font-size='80'>⛳</text></svg>" />
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <!-- LOBBY -->
+  <div id="lobby" class="overlay">
+    <div class="lobby-card">
+      <h1>⛳ Golf<span>Royale</span> 3D</h1>
+      <p class="tagline">Minigolf multijugador en 3D · 3 mapas · tiempo real</p>
+      <input id="nameInput" type="text" maxlength="16" placeholder="Tu nombre" autocomplete="off" />
+      <input id="roomInput" type="text" maxlength="8" placeholder="Código de sala (vacío = pública)" autocomplete="off" />
+      <button id="playBtn">JUGAR</button>
+      <p class="hint">Arrastra desde la bola para apuntar y suelta para golpear.<br/>Botón derecho: girar cámara · Rueda: zoom.</p>
+      <p id="lobbyError" class="error"></p>
+    </div>
+  </div>
+
+  <!-- SALA DE ESPERA -->
+  <div id="waitRoom" class="overlay hidden">
+    <div class="lobby-card wide">
+      <h1>🏟️ Sala <span id="wrCode"></span></h1>
+      <p class="tagline">Esperando jugadores…</p>
+      <button id="wrCopy" class="secondary">🔗 Copiar enlace de invitación</button>
+      <div id="wrPlayers"></div>
+      <div class="settings">
+        <label>Mapa
+          <select id="setCourse"></select>
+        </label>
+        <label>Tiempo por hoyo
+          <select id="setTime">
+            <option value="30">30 segundos</option>
+            <option value="60" selected>60 segundos</option>
+            <option value="90">90 segundos</option>
+            <option value="120">2 minutos</option>
+            <option value="180">3 minutos</option>
+            <option value="0">Sin límite</option>
+          </select>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="setColl" checked /> Colisión entre bolas
+        </label>
+      </div>
+      <button id="startBtn">EMPEZAR PARTIDA</button>
+      <p id="wrHint" class="hint"></p>
+    </div>
+  </div>
+
+  <!-- JUEGO -->
+  <div id="game" class="hidden">
+    <div id="topbar">
+      <div id="holeInfo">Hoyo 1 · Par 2</div>
+      <div id="strokeInfo">Golpes: 0</div>
+      <div id="timerInfo">⏱ —</div>
+      <div id="roomInfo" title="Clic para copiar enlace de invitación">🔗 Sala: LOBBY</div>
+    </div>
+    <div id="main">
+      <div id="canvasWrap">
+        <div id="scene"></div>
+        <div id="holeBanner" class="hidden"></div>
+      </div>
+      <div id="sidebar">
+        <div id="scoreboard">
+          <h3>🏆 Marcador</h3>
+          <div id="scoreList"></div>
+        </div>
+        <div id="chatbox">
+          <div id="chatLog"></div>
+          <div id="emotes">
+            <button class="emote">😂</button><button class="emote">🔥</button>
+            <button class="emote">😭</button><button class="emote">🎉</button>
+            <button class="emote">😡</button><button class="emote">👏</button>
+            <button class="emote">🍀</button><button class="emote">💀</button>
+          </div>
+          <form id="chatForm" autocomplete="off">
+            <input id="chatInput" type="text" maxlength="140" placeholder="Escribe un mensaje…" />
+            <button type="submit">▶</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FINAL -->
+  <div id="finalScreen" class="overlay hidden">
+    <div class="lobby-card">
+      <h1>🏁 ¡Partida terminada!</h1>
+      <div id="finalRanking"></div>
+      <button id="againBtn">JUGAR OTRA VEZ</button>
+      <p id="finalHint" class="hint"></p>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="courses.js"></script>
+  <script type="module" src="game3d.js"></script>
+</body>
+</html>
